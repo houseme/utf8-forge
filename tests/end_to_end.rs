@@ -1724,12 +1724,31 @@ fn exclude_glob_grammar_rejection_is_fatal_with_named_flag() {
 #[test]
 fn empty_and_blank_backup_dir_values_are_fatal() {
     let dir = tempfile::tempdir().unwrap();
-    put(dir.path(), "a.cpp", b"ascii");
-    let code = run_convert(&args(dir.path(), None), |ca| {
-        ca.backup_dir = Some(std::path::PathBuf::from(" "))
-    });
-    assert_eq!(code, 2);
-    assert!(!dir.path().join(" ").exists());
+    let root = dir.path().join("tree");
+    put(&root, "a.cpp", GBK);
+
+    for (value, diagnostic) in [
+        ("", "--backup-dir"),
+        (" ", "--backup-dir is empty or blank"),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_utf8-forge"))
+            .current_dir(dir.path())
+            .args(["convert", "--root", "tree", "--backup-dir", value])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "value {value:?}: {stderr}");
+        assert!(stderr.contains(diagnostic), "value {value:?}: {stderr}");
+        assert_eq!(fs::read(root.join("a.cpp")).unwrap(), GBK);
+
+        // Win32 can resolve a space-only path component to its parent.
+        // Enumerate the working directory to check for actual side effects.
+        let entries: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["tree"]);
+    }
 }
 
 #[test]
