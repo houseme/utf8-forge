@@ -507,9 +507,9 @@ fn fetch_refuses_write_protected_destination() {
 
 #[test]
 fn fetch_bytes_refuses_bodyless_success_statuses() {
-    // 304 and 204 carry no body; materializing one would write a zero-byte
+    // 204, 205 and 304 carry no body; materializing one would write a zero-byte
     // file over an existing output. The refusal fires before any streaming.
-    for status in [204, 304] {
+    for status in [204, 205, 304] {
         let (url, _server) = serve_once(Response {
             status,
             content_length: Some(0),
@@ -706,5 +706,44 @@ fn fetch_report_deserializes_into_the_typed_report() {
     match parsed.summary {
         utf8_forge::reporter::Summary::Convert(s) => assert_eq!(s.converted, 1),
         other => panic!("convert summary expected, got {other:?}"),
+    }
+}
+
+#[test]
+fn fetch_keeps_signed_url_parameters_out_of_diagnostics() {
+    for status in [200, 403] {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, server) = serve_once(Response {
+            status,
+            content_length: None,
+            body: b"ok".to_vec(),
+            close_without_length: false,
+        });
+        let signed = format!(
+            "{}?token=private-query#private-fragment",
+            url.replace("http://", "http://user:private-password@")
+        );
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_utf8-forge"))
+            .current_dir(dir.path())
+            .args(["convert", "--url", &signed, "--report", "report.json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(if status == 200 { 0 } else { 1 })
+        );
+        let report = fs::read_to_string(dir.path().join("report.json")).unwrap();
+        for output in [
+            &report[..],
+            &String::from_utf8_lossy(&result.stdout),
+            &String::from_utf8_lossy(&result.stderr),
+        ] {
+            assert!(!output.contains("private-"), "{output}");
+        }
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&report).unwrap()["url"],
+            url
+        );
     }
 }

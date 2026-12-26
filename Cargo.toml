@@ -15,11 +15,16 @@ include = [
     "CHANGELOG.md",
     "LICENSE",
     "src/**",
+    "examples/verify_batch.rs",
 ]
 
 [[bin]]
 name = "utf8-forge"
 path = "src/main.rs"
+
+[[example]]
+name = "verify_batch"
+test = true
 
 [lib]
 name = "utf8_forge"
@@ -34,7 +39,7 @@ reqwest = { version = "0.13", features = ["blocking"], optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
-walkdir = "2.5"
+walkdir = "3.1"
 
 [dev-dependencies]
 tempfile = "3.27"

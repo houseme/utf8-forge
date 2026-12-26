@@ -11,6 +11,8 @@
 
 [中文](README.zh-CN.md) · [Design](DESIGN.md) · [Maintainer guide](AGENT.md) · [Rollout playbook](EXECUTION.md) · [Full usage](docs/USAGE.md) · [Roadmap](ROADMAP.md)
 
+**Team rollout** · Follow the [offline CI recipe](docs/USAGE.md#8-ci-integration) to verify each repository and combine the results with the [Rust example](examples/verify_batch.rs). Share counts while keeping source and per-file reports inside your environment.
+
 ---
 
 ## Why
@@ -110,7 +112,7 @@ destination is left untouched); so are symlinked and non-regular destinations (a
 comparison read). When `--output` is omitted, a URL segment with an extension is kept, percent-decoded
 (`…/my%20file.cpp` → `my file.cpp`); an extension-less segment gets `.utf8` (`…/foo` → `foo.utf8`). Re-fetching
 identical content reports `unchanged` and skips the write. The size cap is enforced during download — an oversized
-payload aborts mid-stream and nothing is written. Bodyless responses (204/304/3xx without a location) and terminal
+payload aborts mid-stream and nothing is written. Bodyless responses (204/205/304/3xx without a location) and terminal
 `206 Partial Content` are refused instead of writing an empty or truncated file, and an `https://` request never
 follows a redirect that downgrades to plain `http://` (plain-http requests follow redirects freely).
 

@@ -46,6 +46,22 @@ fn err_chain(e: &dyn std::error::Error) -> String {
 /// per read, so a slow-but-steady trickle would otherwise never trip it.
 const DOWNLOAD_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Keep request credentials and signed parameters out of logs and reports.
+pub(crate) fn display_url(raw: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(raw) else {
+        return "<invalid URL>".into();
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || url.set_username("").is_err()
+        || url.set_password(None).is_err()
+    {
+        return "<unsupported URL>".into();
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    url.into()
+}
+
 /// Fetch `url`, capped by `max_size`, streaming the body to a temp file.
 ///
 /// `Content-Length` is checked before reading when present; the cap is then
@@ -57,7 +73,7 @@ const DOWNLOAD_BUDGET: std::time::Duration = std::time::Duration::from_secs(120)
 /// https origins; plain-http requests keep the lenient policy). The connect
 /// timeout is 30 s and the whole download must finish within a 120 s
 /// wall-clock budget (enforced here, because the client's timeout applies
-/// per read). Bodyless success responses (204/304/3xx without a location)
+/// per read). Bodyless success responses (204/205/304/3xx without a location)
 /// and partial-content responses (206) are refused.
 pub fn fetch_bytes(url: &str, max_size: u64) -> Result<Vec<u8>, ForgeError> {
     let https_origin = reqwest::Url::parse(url).is_ok_and(|u| u.scheme() == "https");
@@ -78,11 +94,11 @@ pub fn fetch_bytes(url: &str, max_size: u64) -> Result<Vec<u8>, ForgeError> {
         .map_err(|e| {
             ForgeError::Fetch(format!(
                 "request failed: {} (network down, DNS, or proxy? check HTTP_PROXY/NO_PROXY)",
-                err_chain(&e)
+                err_chain(&e.without_url())
             ))
         })?
         .error_for_status()
-        .map_err(|e| ForgeError::Fetch(format!("http status: {}", err_chain(&e))))?;
+        .map_err(|e| ForgeError::Fetch(format!("http status: {}", err_chain(&e.without_url()))))?;
 
     if let Some(len) = resp.content_length()
         && len > max_size
@@ -100,7 +116,7 @@ pub fn fetch_bytes(url: &str, max_size: u64) -> Result<Vec<u8>, ForgeError> {
     let status = resp.status();
     if status.is_redirection()
         || status == reqwest::StatusCode::NO_CONTENT
-        || status == reqwest::StatusCode::NOT_MODIFIED
+        || status == reqwest::StatusCode::RESET_CONTENT
     {
         return Err(ForgeError::Fetch(format!(
             "response has no body (HTTP {status}); nothing to fetch"

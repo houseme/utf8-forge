@@ -2019,3 +2019,141 @@ fn symlinked_report_path_is_refused_at_preflight() {
     );
     assert_eq!(fs::read(&target).unwrap(), b"keep me");
 }
+
+#[test]
+fn active_config_is_neither_content_nor_a_report_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("policy.toml");
+    let policy = b"[filter]\nextensions = ['toml', 'cpp']\n";
+    fs::write(&config, policy).unwrap();
+    put(dir.path(), "a.cpp", GBK);
+    let mut a = args(dir.path(), Some(&dir.path().join("./policy.toml")));
+    a.config = Some(config.clone());
+    assert_eq!(run_convert(&a, |_| {}), 2);
+    assert_eq!(fs::read(&config).unwrap(), policy);
+    assert_eq!(fs::read(dir.path().join("a.cpp")).unwrap(), GBK);
+    a.report = None;
+    assert_eq!(
+        run_convert(&a, |c| c.target = Some(TargetEncoding::Utf16Le)),
+        0
+    );
+    assert_eq!(fs::read(config).unwrap(), policy);
+}
+
+#[test]
+fn diff_preserves_both_input_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = dir.path().join("before.json");
+    let after = dir.path().join("after.json");
+    let original = br#"{"files":[]}"#;
+    for path in [&before, &after] {
+        fs::write(path, original).unwrap();
+    }
+    for path in [&before, &after] {
+        let command = Commands::Diff(DiffArgs {
+            before: before.clone(),
+            after: after.clone(),
+            report: Some(path.clone()),
+            fail_on_change: false,
+        });
+        assert_eq!(utf8_forge::run(Cli { command }), 2);
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+}
+
+#[test]
+fn report_cannot_replace_a_mirrored_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("src");
+    let backup = dir.path().join("backup");
+    put(&root, "sub/a.cpp", GBK);
+    let report = backup.join("sub/a.cpp");
+    let a = args(&root, Some(&report));
+    for dry in [true, false] {
+        assert_eq!(
+            run_convert(&a, |c| {
+                c.dry_run = dry;
+                c.backup_dir = Some(backup.clone());
+            }),
+            2
+        );
+        assert_eq!(fs::read(root.join("sub/a.cpp")).unwrap(), GBK);
+        assert!(!report.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_backup_link_cannot_redirect_a_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("tree");
+    let backup = dir.path().join("backup");
+    let outside = dir.path().join("outside");
+    put(&root, "sub/a.cpp", GBK);
+    put(&outside, "a.cpp", b"keep");
+    fs::create_dir(&backup).unwrap();
+    std::os::unix::fs::symlink(&outside, backup.join("sub")).unwrap();
+    assert_eq!(
+        run_convert(&args(&root, None), |c| c.backup_dir = Some(backup)),
+        1
+    );
+    assert_eq!(fs::read(root.join("sub/a.cpp")).unwrap(), GBK);
+    assert_eq!(fs::read(outside.join("a.cpp")).unwrap(), b"keep");
+}
+
+#[test]
+fn backup_refuses_parent_components_in_library_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("tree");
+    let backup = dir.path().join("backup");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&backup).unwrap();
+    put(dir.path(), "other.cpp", b"keep");
+    assert!(
+        utf8_forge::writer::backup_original(
+            &root,
+            &root.join("../other.cpp"),
+            &backup,
+            b"replacement"
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(dir.path().join("other.cpp")).unwrap(), b"keep");
+}
+
+/// Exercise the shipped command parser and process exit codes in release CI.
+#[test]
+fn cli_rollout_mixed_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("tree");
+    build_mixed_tree(&root);
+    let invoke = |args: &[&str], expected| {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_utf8-forge"))
+            .current_dir(dir.path())
+            .args(args)
+            .args(["--root", "tree"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(expected), "{args:?}: {result:?}");
+    };
+    invoke(&["scan", "--verbose", "--report", "scan.json"], 1);
+    invoke(&["convert", "--dry-run", "--report", "dry.json"], 1);
+    assert_eq!(fs::read(root.join("a.cpp")).unwrap(), GBK);
+    invoke(&["convert", "--backup-dir", "backup"], 1);
+    assert_eq!(fs::read(dir.path().join("backup/a.cpp")).unwrap(), GBK);
+    assert_eq!(fs::read(root.join("dep/skip.cpp")).unwrap(), GBK);
+    assert_eq!(fs::read(root.join("unknown.cpp")).unwrap(), [0xff; 3]);
+    assert_eq!(fs::read(root.join("a.cpp")).unwrap(), UTF8);
+    assert_eq!(fs::read(root.join("c.txt")).unwrap(), b"x");
+    assert_eq!(fs::read(root.join("d.rs")).unwrap(), b"hi");
+    invoke(&["convert", "-q", "--report", "second.json"], 1);
+    assert_eq!(
+        read_report(&dir.path().join("second.json"))["summary"]["converted"],
+        0
+    );
+    invoke(&["verify", "--report", "verify.json"], 3);
+    assert_eq!(
+        read_report(&dir.path().join("verify.json"))["summary"]["failed"],
+        1
+    );
+}

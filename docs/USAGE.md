@@ -68,7 +68,7 @@ Exit codes:
 - `0` — success (no unexpected errors).
 - `1` — some files `unknown` / `decode_error` / `encode_error` / `io_error`;
   with `--url`, also `fetch_error` (HTTP/TLS/timeout failure — including a
-  bodyless 204/304 response, a terminal `206 Partial Content`, or an
+  bodyless 204/205/304 response, a terminal `206 Partial Content`, or an
   `https://` redirect that downgrades to plain `http://`) and an oversized
   payload. Each problem prints one stderr line; with `--url`, a decode error
   reports against the output path. A symlinked or non-regular destination
@@ -545,6 +545,23 @@ they count as unchanged only from the second pass on.
 ```
 
 `verify` exit 3 fails the job — this is the intended gate.
+
+### Offline verification across repositories
+
+Build from the project checkout. Use a fresh report path outside each source tree for every job.
+
+```sh
+cargo build --release --locked --no-default-features --bin utf8-forge --example verify_batch
+target/release/utf8-forge verify --root ../client --report client.json
+target/release/utf8-forge verify --root ../server --report server.json
+target/release/examples/verify_batch client.json server.json
+```
+
+Preserve each job's exit code and collect artifacts even on failure. Pass the expected list explicitly so a missing job cannot disappear through glob expansion. Supply trusted, fresh verify reports. Each input counts once per argument, with no deduplication or freshness check.
+
+The JSON output contains only report, blocked report, empty report, warning, checked file and failed file counts. Exit 0 means all jobs passed. Exit 3 flags any failed file, warning or empty job. Exit 2 covers missing, unreadable, wrong-mode or inconsistent inputs and output errors. This stricter example leaves the single-repository CLI policy unchanged.
+
+**File protection** · Tree modes skip the active config and ignore files. Reports cannot overwrite those inputs, either diff input or a candidate's mirrored backup. Use a fresh backup directory per migration because reuse can replace a previous backup. Fetch diagnostics and reports omit URL user information, queries and fragments. Paths remain visible, so keep tokens out of paths.
 
 ---
 

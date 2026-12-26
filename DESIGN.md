@@ -518,7 +518,7 @@ collision preserves the existing path. Temporary names use
   (http→http and http→https redirects are followed)
 - A terminal `206 Partial Content` is refused as a `fetch_error`: this tool
   sends no `Range` header, so a 206 self-declares a truncated body
-- Bodyless successes (204/304/3xx without `Location`) are refused before
+- Bodyless successes (204/205/304/3xx without `Location`) are refused before
   streaming (they would write a zero-byte file)
 - Derived output names are percent-decoded (`…/my%20file.cpp` → `my
   file.cpp`, `…/%E6%BA%90%E7%A0%81.cpp` → `源码.cpp`); when decoding would
@@ -653,44 +653,13 @@ Value placeholders in `--help` are the option's field name (e.g. `<ROOT>`,
 
 ---
 
-## 10. Dependencies (Latest as of 2026-11)
+## 10. Dependencies
 
-```toml
-[package]
-name = "utf8-forge"
-version = "0.2.5"
-edition = "2024"
-
-[[bin]]
-name = "utf8-forge"
-path = "src/main.rs"
-
-[lib]
-name = "utf8_forge"
-path = "src/lib.rs"
-
-[dependencies]
-anyhow = "1.0.104"          # latest
-clap = { version = "4.6.7", features = ["derive"] }  # latest stable
-encoding_rs = "0.8.44"           # latest
-rayon = "1.12.0"           # latest
-reqwest = { version = "0.13.5", features = ["blocking"], optional = true }  # latest stable; 0.13.0-rc.1 available if RC is desired
-serde = { version = "1.0.229", features = ["derive"] }  # latest
-serde_json = "1.0.154"          # latest
-toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }  # config file (§5.5)
-walkdir = "2.5.0"            # latest
-
-[dev-dependencies]
-tempfile = "3.27.0"           # latest
-
-[features]
-default = ["remote"]
-remote = ["reqwest"]              # disable with --no-default-features
-```
-
-**RC/Beta note**: User permits RC/beta. If desired, replace `reqwest = "0.13.5"` with `reqwest = "0.13.0-rc.1"` — but
-stable `0.13.5` is already available and newer. No other crate currently has a meaningful RC/beta that improves this
-tool.
+[Cargo.toml](Cargo.toml) defines the direct requirements and [Cargo.lock](Cargo.lock)
+pins release builds. Use `cargo tree --locked` to inspect the resolved graph.
+Tree traversal uses walkdir 3.1 with one entry filter for pruning and file selection.
+The default `remote` feature enables blocking reqwest. Build with
+`--no-default-features` for local-only deployments.
 
 ### 10.1 Rust 2024 Considerations
 
@@ -804,4 +773,3 @@ CI gates: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D 
 ---
 
 *DESIGN.md — All maintainers must read §11 before modifying code.*
-

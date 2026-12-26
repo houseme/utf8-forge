@@ -21,7 +21,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,7 +49,21 @@ pub(crate) fn unique_suffix() -> String {
 /// refused: rename would silently replace the entry itself (the link or the
 /// FIFO) while the operator's target keeps stale content.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ForgeError> {
-    if let Ok(meta) = fs::symlink_metadata(path) {
+    write_with_permissions(path, bytes, None)
+}
+
+/// Backups inherit the source mode before publication, even on the first write.
+fn write_with_permissions(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<fs::Permissions>,
+) -> Result<(), ForgeError> {
+    let existing = match fs::symlink_metadata(path) {
+        Ok(meta) => Some(meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(meta) = &existing {
         let file_type = meta.file_type();
         if file_type.is_symlink() {
             return Err(ForgeError::Io(std::io::Error::new(
@@ -79,16 +93,21 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ForgeError> {
     // filesystem's name limit. Exclusive creation also refuses collisions
     // and symlinks; cleanup starts only after this process owns the temp.
     let tmp = parent.join(format!(".utf8-forge-tmp-{}", unique_suffix()));
-    let mut f = fs::File::create_new(&tmp)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if permissions.is_some() || existing.is_some() {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(&tmp)?;
 
     let write_result = (|| -> std::io::Result<()> {
         f.write_all(bytes)?;
         // Preserve permissions before syncing, and fail without replacing
         // the original if its permissions cannot be copied.
-        match fs::metadata(path) {
-            Ok(meta) => f.set_permissions(meta.permissions())?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+        if let Some(mode) = permissions.or_else(|| existing.map(|m| m.permissions())) {
+            f.set_permissions(mode)?;
         }
         f.sync_all()?;
         drop(f);
@@ -135,20 +154,44 @@ pub fn backup_original(
             ),
         ))
     })?;
-    let target: PathBuf = backup_dir.join(rel);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
+    if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid backup relative path",
+        )
+        .into());
     }
-    atomic_write(&target, original)?;
-    // The write above copies the *destination's* metadata, which does not
-    // exist on a first-time backup — apply the source's mode afterwards so a
-    // 750 original does not restore as a 644 backup. A failure here is loud:
-    // bytes are already safe, but the operator must know the mode drifted.
-    let perms = fs::metadata(path).map(|m| m.permissions());
-    if let Ok(perms) = perms {
-        fs::set_permissions(&target, perms)?;
+    let mode = fs::metadata(path)?.permissions();
+    let mut target = backup_dir.to_path_buf();
+    fs::create_dir_all(&target)?;
+    // Check each existing parent before descending, including after a
+    // concurrent worker creates the same directory.
+    for component in rel.parent().into_iter().flat_map(Path::iter) {
+        target.push(component);
+        match fs::create_dir(&target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let meta = fs::symlink_metadata(&target)?;
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+                    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        return Err(e.into());
+                    }
+                }
+                if !meta.is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("not a real backup directory: {}", target.display()),
+                    )
+                    .into());
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
-    Ok(())
+    write_with_permissions(&backup_dir.join(rel), original, Some(mode))
 }
 
 #[cfg(test)]

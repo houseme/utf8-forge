@@ -95,10 +95,7 @@ pub fn collect_files(
                 if !cfg.extensions.contains(&ext) {
                     continue;
                 }
-                if is_glob_excluded(path, root, cfg) {
-                    continue;
-                }
-                result.files.push(path.to_path_buf());
+                result.files.push(e.into_path());
             }
             Err(err) => {
                 result.warnings.push(format!(
@@ -160,36 +157,16 @@ fn keep_entry(e: &DirEntry, cfg: &FilterConfig, root: &Path, ignore: Option<&Ign
     if cfg.is_hidden_name(e.file_name()) {
         return false;
     }
-    if let Some(rules) = ignore {
-        let rel = match e.path().strip_prefix(root) {
-            Ok(r) => r,
-            Err(_) => return true,
-        };
-        let components: Vec<String> = rel
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        let refs: Vec<&str> = components.iter().map(String::as_str).collect();
-        if rules.ignores(&refs, e.file_type().is_dir()) {
-            return false;
-        }
+    if ignore.is_none() && cfg.exclude_globs.is_empty() {
+        return true;
     }
-    !is_glob_excluded(e.path(), root, cfg)
-}
-
-/// Glob check against the root-relative path (safety net on top of dir
-/// pruning, and the primary gate for file paths).
-fn is_glob_excluded(path: &Path, root: &Path, cfg: &FilterConfig) -> bool {
-    if cfg.exclude_globs.is_empty() {
-        return false;
-    }
-    let rel = path.strip_prefix(root).unwrap_or(path);
-    let components: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let refs: Vec<&str> = components.iter().map(String::as_str).collect();
-    cfg.is_excluded_by_glob(&refs)
+    // Share one component list across both matchers. Borrow UTF-8 names
+    // directly and allocate strings only for lossy path components.
+    let rel = e.path().strip_prefix(root).unwrap_or(e.path());
+    let components: Vec<_> = rel.iter().map(|c| c.to_string_lossy()).collect();
+    let refs: Vec<&str> = components.iter().map(|s| s.as_ref()).collect();
+    !ignore.is_some_and(|rules| rules.ignores(&refs, e.file_type().is_dir()))
+        && !cfg.is_excluded_by_glob(&refs)
 }
 
 /// `fs::canonicalize` with a fallback that keeps the input untouched.

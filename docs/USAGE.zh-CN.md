@@ -65,7 +65,7 @@ utf8-forge convert --url https://example.com/a.cpp --output ./a.cpp
 
 - `0` —— 成功（无预期外错误）；
 - `1` —— 存在 `unknown` / `decode_error` / `encode_error` / `io_error`；`--url` 时还包括 `fetch_error`
-  （HTTP/TLS/超时失败 —— 含无主体响应 204/304、终态 `206 Partial Content`、以及 `https://` 重定向降级到明文
+  （HTTP/TLS/超时失败 —— 含无主体响应 204/205/304、终态 `206 Partial Content`、以及 `https://` 重定向降级到明文
   `http://`）与超限载荷。每个问题都会在 stderr 打印一行提示；`--url` 时解码错误针对输出路径报告；
   符号链接或非常规目标（FIFO、设备）以 `error` 行拒绝，而不是被替换或卡住比对读取；
 - `2` —— 致命（参数错误、root 缺失、旗标冲突、`--backup-dir` 位于 `--root` 内、为空白值，或与 `--url` 同用、
@@ -478,6 +478,23 @@ JSON schema 见 `EXECUTION.md §12`。
 ```
 
 `verify` 退出 3 会使流水线失败 —— 这就是设计意图。
+
+### 多仓库离线验收
+
+从项目源码根目录构建。每个任务使用独立的、位于源码树外的新报告路径。
+
+```sh
+cargo build --release --locked --no-default-features --bin utf8-forge --example verify_batch
+target/release/utf8-forge verify --root ../client --report client.json
+target/release/utf8-forge verify --root ../server --report server.json
+target/release/examples/verify_batch client.json server.json
+```
+
+CI 应保留每个任务的退出码，在失败时也收集报告。按预期任务清单显式传入文件，避免通配符漏掉缺失的报告。示例按输入次数计数，不去重、不验证报告时效。只接受本次构建生成的可信 `verify` 报告。
+
+汇总 JSON 只含报告数、受阻报告数、空报告数、警告数、检查及失败文件数。退出码 0 表示全部通过，3 表示有失败文件、警告或空任务，2 表示缺少输入、读取失败、模式或统计不符等错误。示例采用更严格的验收条件，单仓库命令的退出规则保持不变。
+
+**文件保护**　树模式跳过生效的配置和忽略文件。报告不能覆盖这些输入、任一 diff 输入或本次候选文件的镜像备份。每次迁移请使用新的备份目录，复用目录可能覆盖上一次备份。下载日志和报告省略 URL 用户信息、查询串和片段，仍保留路径。不要把令牌放在路径中。
 
 ---
 

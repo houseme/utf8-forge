@@ -9,7 +9,9 @@
 > 面向 Windows 源码树的 **聚焦、幂等、双向**字符集转换器。
 > 默认输出： **UTF-8 无 BOM**。
 
-[English](README.md) · [架构设计](DESIGN.md) · [维护指南](AGENT.md) · [落地手册](EXECUTION.md) · [完整用法](docs/USAGE.zh-CN.md) · [路线图](ROADMAP.md)
+[English](README.md) · [架构设计](DESIGN.md) · [维护指南](AGENT.md) · [落地手册](EXECUTION.md) · [完整用法](docs/USAGE.zh-CN.md) · [路线图](ROADMAP.md) · [迁移试点与验收](docs/PILOT.zh-CN.md)
+
+**团队试点**可从[离线多仓库验收](docs/USAGE.zh-CN.md#8-ci-集成)开始。每个仓库独立运行 `verify`，再用 [Rust 示例](examples/verify_batch.rs) 生成只含计数的汇总，源文件和逐文件报告留在内部环境。
 
 ---
 
@@ -106,7 +108,7 @@ utf8-forge convert \
 （退出码 1；目标文件保持不变）；符号链接与非常规目标（FIFO 等）同样被拒绝（否则 FIFO 会卡住比对读取）。
 省略 `--output` 时，URL 末段若带扩展名则保留并做百分号解码（`…/my%20file.cpp` → `my file.cpp`）；不带扩展名的
 末段追加 `.utf8`（`…/foo` → `foo.utf8`）。重复抓取相同内容会报告 `unchanged` 并跳过写盘。大小上限在下载过程中
-逐块强制执行 —— 超限载荷会在流式中途中止，不写任何内容。无主体响应（204/304/无 Location 的 3xx）与终态
+逐块强制执行 —— 超限载荷会在流式中途中止，不写任何内容。无主体响应（204/205/304/无 Location 的 3xx）与终态
 `206 Partial Content` 会被拒绝，而不是写入空文件或截断文件；`https://` 请求绝不跟随降级到明文 `http://` 的
 重定向（纯 http 请求可自由跟随重定向）。
 

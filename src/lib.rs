@@ -952,23 +952,32 @@ fn check_backup_placement(dir: &Path, root_canonical: &Path) -> anyhow::Result<(
 /// symlinked report path is refused too — the write would replace the link
 /// itself, not the file it points at.
 fn ensure_report_dir(report: &Path) -> anyhow::Result<()> {
-    if fs::symlink_metadata(report).is_ok_and(|m| m.file_type().is_symlink()) {
-        bail!(
-            "--report `{}` is a symlink; the report write would replace the link itself — \
-             remove the link or pick another report path",
-            report.display()
-        );
-    }
-    if report.is_dir() {
-        bail!("--report `{}` is an existing directory", report.display());
-    }
-    if let Ok(meta) = fs::metadata(report)
-        && meta.permissions().readonly()
-    {
-        bail!(
-            "--report `{}` is write-protected (read-only); chmod +w to replace it",
-            report.display()
-        );
+    match fs::symlink_metadata(report) {
+        Ok(meta) => {
+            if meta.is_symlink() {
+                bail!(
+                    "--report `{}` is a symlink; pick another report path",
+                    report.display()
+                );
+            }
+            if meta.is_dir() {
+                bail!("--report `{}` is an existing directory", report.display());
+            }
+            if !meta.is_file() {
+                bail!("--report `{}` is not a regular file", report.display());
+            }
+            if meta.permissions().readonly() {
+                bail!(
+                    "--report `{}` is write-protected (read-only); chmod +w to replace it",
+                    report.display()
+                );
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(e)
+                .with_context(|| format!("cannot inspect --report `{}`", report.display()));
+        }
     }
     let parent = match report.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
@@ -1018,18 +1027,61 @@ fn canonical_projection(path: &Path) -> PathBuf {
     }
 }
 
-/// Refuse a report target that would overwrite the active ignore rule file —
-/// the operator's filters must never be replaced by report JSON. The
-/// comparison uses canonical projections, so a `./`-prefixed or
-/// otherwise-differently-spelled report path cannot slip past the guard.
-fn ensure_report_not_ignore(report: Option<&Path>, ignore: Option<&str>) -> anyhow::Result<()> {
-    if let (Some(report), Some(ignore)) = (report, ignore)
-        && canonical_projection(report) == canonical_projection(Path::new(ignore))
-    {
-        bail!(
-            "--report `{}` would overwrite the ignore file; pick another report path",
-            report.display()
-        );
+/// Keep policy inputs and generated reports out of every tree pipeline.
+/// Preserve native paths even when their JSON representation is lossy.
+fn tree_skip_paths(args: &TreeArgs) -> anyhow::Result<Vec<PathBuf>> {
+    let mut skip = Vec::new();
+    if let Some(config) = &args.config {
+        skip.push(config.clone());
+    }
+    if !args.no_ignore_file {
+        let ignore = args
+            .ignore_file
+            .clone()
+            .unwrap_or_else(|| args.root.join(".utf8forgeignore"));
+        if ignore.exists() || args.ignore_file.is_some() {
+            skip.push(ignore);
+        }
+    }
+    if let Some(report) = &args.report {
+        ensure_report_dir(report)?;
+        let destination = canonical_projection(report);
+        if skip
+            .iter()
+            .any(|input| canonical_projection(input) == destination)
+        {
+            bail!(
+                "--report `{}` would overwrite the config or ignore file",
+                report.display()
+            );
+        }
+        skip.push(report.clone());
+    }
+    Ok(skip)
+}
+
+/// A mirrored backup must not overwrite policy files or be lost to a report.
+/// Check only protected paths under the backup directory, before either pass.
+fn check_backup_conflicts(
+    args: &impl ConvertOptions,
+    skip: &[PathBuf],
+    files: &[PathBuf],
+) -> anyhow::Result<()> {
+    let Some(dir) = args.backup_dir() else {
+        return Ok(());
+    };
+    let base = canonical_projection(dir);
+    for path in skip {
+        if let Ok(rel) = canonical_projection(path).strip_prefix(&base) {
+            let source = args.common().root.join(rel);
+            if files.binary_search(&source).is_ok() {
+                bail!(
+                    "backup of `{}` conflicts with `{}`",
+                    source.display(),
+                    path.display()
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -1047,26 +1099,13 @@ fn ensure_writable_dir(dir: &Path) -> anyhow::Result<()> {
         std::process::id(),
         nanos
     ));
-    match fs::File::create(&probe) {
+    match fs::File::create_new(&probe) {
         Ok(_) => {
             let _ = fs::remove_file(&probe);
             Ok(())
         }
         Err(e) => bail!("directory `{}` is not writable: {e}", dir.display()),
     }
-}
-
-/// Traversal skip list: the report path and the ignore file (so neither is
-/// ever scanned as content) — canonicalized downstream by `collect_files`.
-fn skip_paths(report: Option<&Path>, ignore: Option<&Path>) -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    if let Some(p) = report {
-        v.push(p.to_path_buf());
-    }
-    if let Some(p) = ignore {
-        v.push(p.to_path_buf());
-    }
-    v
 }
 
 /// Resolve + load ignore rules per the flag precedence: `--no-ignore-file`
@@ -1189,27 +1228,13 @@ fn cmd_scan(args: &TreeArgs) -> anyhow::Result<i32> {
     let (config_file, _, origins) = merge_tree_config(&mut args)?;
     ensure_root(&args.root)?;
     let filter = build_filter(&args, &origins)?;
-    if let Some(path) = &args.report {
-        ensure_report_dir(path)?;
-    }
+    let skip = tree_skip_paths(&args)?;
     let console = console_cfg(&args);
     print_header(console, format!("mode=scan  root={}", args.root.display()));
 
     let (ignore, ignore_recorded, ignore_warnings) = load_ignore(&args)?;
-    ensure_report_not_ignore(args.report.as_deref(), ignore_recorded.as_deref())?;
-    let mut warnings = Vec::new();
-    let walk = {
-        let skip = skip_paths(
-            args.report.as_deref(),
-            ignore_recorded
-                .as_deref()
-                .map(std::path::PathBuf::from)
-                .as_deref(),
-        );
-        let walk = collect_files(&args.root, &filter, &skip, ignore.as_ref());
-        warnings.extend(ignore_warnings);
-        walk
-    };
+    let mut warnings = ignore_warnings;
+    let walk = collect_files(&args.root, &filter, &skip, ignore.as_ref());
     warnings.extend(walk.warnings);
     let started_at = wall_now();
     let started = Instant::now();
@@ -1288,12 +1313,7 @@ fn cmd_convert_tree(args: &ConvertArgs) -> anyhow::Result<i32> {
     let target = args.target_or_default();
     ensure_root(&common.root)?;
     let filter = build_filter(common, &origins)?;
-    // The report pre-flight is side-effect-free, so it runs before the backup
-    // directory is created — a rejected report path must not leave a fresh
-    // backup dir behind.
-    if let Some(path) = &common.report {
-        ensure_report_dir(path)?;
-    }
+    let skip = tree_skip_paths(common)?;
     ensure_backup_dir(&args)?;
     let console = console_cfg(common);
     let dry_tag = if args.dry_run { " dry_run=true" } else { "" };
@@ -1308,18 +1328,9 @@ fn cmd_convert_tree(args: &ConvertArgs) -> anyhow::Result<i32> {
     );
 
     let (ignore, ignore_recorded, ignore_warnings) = load_ignore(common)?;
-    ensure_report_not_ignore(common.report.as_deref(), ignore_recorded.as_deref())?;
     let mut warnings = ignore_warnings;
-    let walk = {
-        let skip = skip_paths(
-            common.report.as_deref(),
-            ignore_recorded
-                .as_deref()
-                .map(std::path::PathBuf::from)
-                .as_deref(),
-        );
-        collect_files(&common.root, &filter, &skip, ignore.as_ref())
-    };
+    let walk = collect_files(&common.root, &filter, &skip, ignore.as_ref());
+    check_backup_conflicts(&args, &skip, &walk.files)?;
     warnings.extend(walk.warnings);
     let ctx = ConvertCtx {
         root: common.root.clone(),
@@ -1391,9 +1402,7 @@ fn cmd_verify(args: &TreeArgs) -> anyhow::Result<i32> {
     let (config_file, _, origins) = merge_tree_config(&mut args)?;
     ensure_root(&args.root)?;
     let filter = build_filter(&args, &origins)?;
-    if let Some(path) = &args.report {
-        ensure_report_dir(path)?;
-    }
+    let skip = tree_skip_paths(&args)?;
     let console = console_cfg(&args);
     print_header(
         console,
@@ -1401,18 +1410,8 @@ fn cmd_verify(args: &TreeArgs) -> anyhow::Result<i32> {
     );
 
     let (ignore, ignore_recorded, ignore_warnings) = load_ignore(&args)?;
-    ensure_report_not_ignore(args.report.as_deref(), ignore_recorded.as_deref())?;
     let mut warnings = ignore_warnings;
-    let walk = {
-        let skip = skip_paths(
-            args.report.as_deref(),
-            ignore_recorded
-                .as_deref()
-                .map(std::path::PathBuf::from)
-                .as_deref(),
-        );
-        collect_files(&args.root, &filter, &skip, ignore.as_ref())
-    };
+    let walk = collect_files(&args.root, &filter, &skip, ignore.as_ref());
     let walk_warning_count = walk.warnings.len();
     let gate_warned = walk_warning_count > 0;
     warnings.extend(walk.warnings);
@@ -1506,10 +1505,14 @@ fn cmd_convert_url(args: &ConvertArgs, url: &str) -> anyhow::Result<i32> {
     if let Some(path) = &common.report {
         ensure_report_dir(path)?;
     }
+    let display_url = fetcher::display_url(url);
     let console = console_cfg(common);
     print_header(
         console,
-        format!("mode=fetch  target={}  url={url}", args.target_or_default()),
+        format!(
+            "mode=fetch  target={}  url={display_url}",
+            args.target_or_default()
+        ),
     );
     let started_at = wall_now();
     let started = Instant::now();
@@ -1547,7 +1550,10 @@ fn cmd_convert_url(args: &ConvertArgs, url: &str) -> anyhow::Result<i32> {
             // action has no problem print); generic errors are printed
             // exactly once, by `print_records`, against the output path.
             if action == "skipped_too_large" {
-                deferred_problem = Some(format!("skipped_too_large {url} ({}: {e})", e.category()));
+                deferred_problem = Some(format!(
+                    "skipped_too_large {display_url} ({}: {e})",
+                    e.category()
+                ));
             }
             RecBuilder::new(&out_path).done(
                 None,
@@ -1681,7 +1687,7 @@ fn cmd_convert_url(args: &ConvertArgs, url: &str) -> anyhow::Result<i32> {
         "fetch",
         RunFacts {
             root: None,
-            url: Some(url.to_string()),
+            url: Some(display_url),
             options,
             started_at,
             verify_failed: None,
@@ -1749,11 +1755,7 @@ fn cmd_fix(args: &FixArgs) -> anyhow::Result<i32> {
     }
     ensure_root(&common.root)?;
     let filter = build_filter(common, &origins)?;
-    // Same ordering as convert: probe the report path before creating the
-    // backup directory, so a rejected report leaves nothing behind.
-    if let Some(path) = &common.report {
-        ensure_report_dir(path)?;
-    }
+    let skip = tree_skip_paths(common)?;
     ensure_backup_dir(&args)?;
     let console = console_cfg(common);
     let dry_tag = if args.dry_run { " dry_run=true" } else { "" };
@@ -1768,15 +1770,9 @@ fn cmd_fix(args: &FixArgs) -> anyhow::Result<i32> {
     );
 
     let (ignore, ignore_recorded, ignore_warnings) = load_ignore(common)?;
-    ensure_report_not_ignore(common.report.as_deref(), ignore_recorded.as_deref())?;
     let mut warnings = ignore_warnings;
-    let walk = {
-        let skip = skip_paths(
-            common.report.as_deref(),
-            ignore_recorded.as_deref().map(PathBuf::from).as_deref(),
-        );
-        collect_files(&common.root, &filter, &skip, ignore.as_ref())
-    };
+    let walk = collect_files(&common.root, &filter, &skip, ignore.as_ref());
+    check_backup_conflicts(&args, &skip, &walk.files)?;
     let walk_warning_count = walk.warnings.len();
     let gate_warned = walk_warning_count > 0;
     warnings.extend(walk.warnings);
@@ -1790,26 +1786,22 @@ fn cmd_fix(args: &FixArgs) -> anyhow::Result<i32> {
         backup_dir: args.backup_dir.clone(),
         max_file_size: common.effective_max_file_size(),
     };
-    let convert_records = with_pool(common.threads, || {
-        walk.files
+    // Finish all writes before re-reading the same candidates in the same pool.
+    let (convert_records, verify_records) = with_pool(common.threads, || {
+        let converted = walk
+            .files
             .par_iter()
             .map(|p| convert_file(p, &ctx))
-            .collect::<Vec<_>>()
-    })?;
-
-    // Verify pass over the SAME traversal — no re-walk, so both passes see an
-    // identical candidate list.
-    let verify_records = with_pool(common.threads, || {
-        walk.files
+            .collect::<Vec<_>>();
+        let failed = walk
+            .files
             .par_iter()
-            .map(|p| verify_file(p, common.effective_max_file_size()))
-            .collect::<Vec<_>>()
+            .map(|p| verify_file(p, ctx.max_file_size))
+            .filter(|r| r.action == "failed")
+            .collect::<Vec<_>>();
+        (converted, failed)
     })?;
-    let mut verify_failed: Vec<String> = verify_records
-        .iter()
-        .filter(|r| r.action == "failed")
-        .map(|r| r.path.clone())
-        .collect();
+    let mut verify_failed: Vec<String> = verify_records.iter().map(|r| r.path.clone()).collect();
     verify_failed.sort();
     // One problem line per path: the gate line is suppressed when the
     // convert pass already reported the same file — `error` rows (their
@@ -1835,20 +1827,17 @@ fn cmd_fix(args: &FixArgs) -> anyhow::Result<i32> {
                 ignore_recorded.as_deref(),
             ),
             started_at,
-            verify_failed: Some(verify_failed.clone()),
-            warnings: warnings.clone(),
+            verify_failed: Some(verify_failed),
+            warnings,
         },
         convert_records,
         elapsed,
     );
     // The verify pass counts ride on the fix summary; they are computed from
     // the gate records, not the convert records.
-    let verify_failed_count = verify_failed.len() as u64;
+    let verify_failed_count = verify_records.len() as u64;
     if let Summary::Fix(f) = &mut report.summary {
-        f.passed = verify_records
-            .iter()
-            .filter(|r| r.action == "passed")
-            .count() as u64;
+        f.passed = f.total_files - verify_failed_count;
         f.failed = verify_failed_count;
     }
     let convert_issues = match &report.summary {
@@ -1869,7 +1858,7 @@ fn cmd_fix(args: &FixArgs) -> anyhow::Result<i32> {
         print_problem(w.clone());
     }
     for r in &verify_records {
-        if r.action == "failed" && !convert_reported.contains(&r.path) {
+        if !convert_reported.contains(&r.path) {
             let reason = r
                 .error
                 .clone()
@@ -1936,6 +1925,18 @@ fn cmd_diff(args: &DiffArgs) -> anyhow::Result<i32> {
         };
         serde_json::from_str(&text).map_err(parse)
     };
+    if let Some(report) = &args.report {
+        let destination = canonical_projection(report);
+        if [&args.before, &args.after]
+            .iter()
+            .any(|p| canonical_projection(p) == destination)
+        {
+            bail!(
+                "--report would overwrite an input report: {}",
+                report.display()
+            );
+        }
+    }
     let before_raw = load(&args.before, "--before")?;
     let after_raw = load(&args.after, "--after")?;
     // Warnings are buffered: with --report they print only after the report

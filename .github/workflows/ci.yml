@@ -75,59 +75,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release
-        run: cargo build --locked --release
-
-      - name: Run the full rollout loop (scan → dry-run → convert → verify) on a mixed tree
-        shell: bash
-        run: |
-          set -euo pipefail
-          expect_exit() {
-            local expected_status="$1"
-            shift
-            local actual_status=0
-            "$@" || actual_status=$?
-            if [ "$actual_status" -ne "$expected_status" ]; then
-              printf 'expected exit %s, got %s for %s\n' "$expected_status" "$actual_status" "$*" >&2
-              return 1
-            fi
-          }
-
-          BIN=./target/release/utf8-forge
-          ROOT=$(mktemp -d)/server
-          mkdir -p "$ROOT/dep"
-
-          # GBK, UTF-8 BOM, UTF-16LE, plain UTF-8, unknown, protected dir.
-          printf '// \xC4\xE3\xBA\xC3\n'   > "$ROOT/gbk.cpp"
-          printf '\xEF\xBB\xBF// bom\n'    > "$ROOT/bom.h"
-          printf '\xFF\xFEh\0i\0'          > "$ROOT/le.rs"
-          printf 'ascii\n'                 > "$ROOT/plain.md"
-          printf '\xFF\xFF\xFF'            > "$ROOT/broken.cpp"
-          printf 'dep\n'                   > "$ROOT/dep/lib.cpp"
-
-          # scan: unknown present → exit 1; convert dry-run: issues → exit 1;
-          # real convert: unknown file remains → exit 1.
-          expect_exit 1 "$BIN" scan    --root "$ROOT" --report scan.json --verbose
-          expect_exit 1 "$BIN" convert --root "$ROOT" --dry-run --report dry.json
-          expect_exit 1 "$BIN" convert --root "$ROOT" --backup-dir backup
-
-          # Protected and unknown files keep their original bytes.
-          cmp "$ROOT/dep/lib.cpp"  <(printf 'dep\n')
-          cmp "$ROOT/broken.cpp"   <(printf '\xFF\xFF\xFF')
-          # Converted files are now UTF-8 without BOM.
-          cmp "$ROOT/gbk.cpp"      <(printf '// \xE4\xBD\xA0\xE5\xA5\xBD\n')
-          cmp "$ROOT/bom.h"        <(printf '// bom\n')
-          cmp "$ROOT/le.rs"        <(printf 'hi')
-          # Backup holds the pre-conversion bytes, mirrored for rollback.
-          find backup -type f | grep -q 'gbk.cpp' || { echo "backup missing originals"; exit 1; }
-
-          # Idempotence: second convert changes 0 bytes;
-          # it still exits 1 because the unknown file is intentionally left.
-          expect_exit 1 "$BIN" convert --root "$ROOT" --report second.json -q
-          python -c "import json;d=json.load(open('second.json'));assert d['summary']['converted']==0, d['summary']"
-
-          # Gate: verify flags only the unknown file (exit 3).
-          expect_exit 3 "$BIN" verify --root "$ROOT"
+      - name: Run the release CLI rollout on a mixed tree
+        run: cargo test --locked --release --test end_to_end -- cli_rollout_mixed_tree --exact
 
   # ── Lint: fmt + clippy quality gates ──────────────────────────────────────
 

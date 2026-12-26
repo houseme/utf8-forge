@@ -9,8 +9,20 @@ such change is listed explicitly.
 
 ## [0.2.5] — unreleased
 
+### Changed
+
+- Upgrade walkdir to 3.1. Share path components across filters and reuse one
+  Rayon pool for both fix passes. Keep only failed verification rows in memory.
+- Fetch diagnostics and report URLs omit credentials, query and fragment.
+  The original URL is still used for the request.
+
 ### Fixed
 
+- Exclude active config files from tree processing. Reject report collisions
+  with policy files, mirrored backup candidates and diff inputs before writing.
+- Refuse HTTP 205 responses and non-regular report destinations.
+- **Lib-visible** `backup_original` rejects parent traversal and linked
+  subdirectories. Apply source permissions before publishing a backup.
 - **`--target gb18030` refuses output the tool itself would silently rewrite on
   the next run** (silent corruption): 1920 common hanzi (incl. 一, U+4E00 →
   `D2 BB`) encode to gb18030 bytes that are themselves valid UTF-8 decoding to
@@ -72,6 +84,9 @@ such change is listed explicitly.
   instead of two; console separators are consistent.
 
 ### Added
+
+- Offline `verify_batch` Rust example for count-only CI summaries across repositories.
+  Empty jobs, warnings and failed files block this optional gate.
 
 - **lib-visible (breaking)**: report types now implement `Deserialize` —
   `Report`'s implementation dispatches on `mode` (the per-mode summaries
