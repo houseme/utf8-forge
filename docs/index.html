@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#060a16">
+  <meta name="description" content="Scan, convert, and verify mixed-encoding source trees with utf8-forge, an open-source Rust CLI. UTF-8 without BOM by default.">
+  <title data-zh="utf8-forge — 源码编码转换工具">utf8-forge — Source code encoding converter</title>
+  <link rel="icon" type="image/svg+xml" href="asset/mark.svg">
+  <link rel="preload" href="asset/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="asset/site.css">
+  <script src="asset/site.js" defer></script>
+</head>
+<body id="top">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="13" height="13" rx="2.5"/>
+      <path d="M15 4.5V4a1.5 1.5 0 0 0-1.5-1.5H5A2.5 2.5 0 0 0 2.5 5v8.5A1.5 1.5 0 0 0 4 15h.5"/>
+    </symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.79-.25.79-.56v-2.16c-3.23.71-3.91-1.37-3.91-1.37-.52-1.35-1.28-1.7-1.28-1.7-1.06-.73.08-.71.08-.71 1.16.08 1.78 1.2 1.78 1.2 1.04 1.78 2.72 1.27 3.38.97.11-.75.41-1.27.74-1.56-2.58-.29-5.29-1.29-5.29-5.73 0-1.27.45-2.31 1.19-3.12-.12-.3-.51-1.48.11-3.08 0 0 .97-.31 3.19 1.19a11.1 11.1 0 0 1 5.8 0c2.22-1.5 3.19-1.19 3.19-1.19.62 1.6.23 2.78.11 3.08.74.81 1.19 1.85 1.19 3.12 0 4.45-2.72 5.43-5.31 5.72.42.36.79 1.07.79 2.16v3.18c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/>
+    </symbol>
+  </svg>
+
+  <a class="skip" href="#main" data-zh="跳到正文">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="asset/mark.svg" width="36" height="34" alt="">utf8-forge</a>
+      <nav id="nav" aria-label="Main" data-zh-label="主导航">
+        <a href="#features" data-zh="功能">Features</a>
+        <a href="#quick-start" data-zh="快速开始">Quick Start</a>
+        <a href="#commands" data-zh="命令">Commands</a>
+        <a class="docs" href="https://github.com/houseme/utf8-forge/blob/main/docs/USAGE.md"><span data-zh="文档">Docs</span><svg aria-hidden="true"><use href="#out"/></svg></a>
+      </nav>
+      <div class="actions">
+        <details class="language" hidden>
+          <summary aria-label="Choose language" data-zh-label="切换语言">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/>
+            </svg>
+            <span data-zh="中文">EN</span><svg aria-hidden="true"><use href="#chevron"/></svg>
+          </summary>
+          <div class="choices">
+            <button lang="en" type="button">English<svg aria-hidden="true"><use href="#check"/></svg></button>
+            <button lang="zh-CN" type="button">简体中文<svg aria-hidden="true"><use href="#check"/></svg></button>
+          </div>
+        </details>
+        <a class="github" href="https://github.com/houseme/utf8-forge" aria-label="GitHub">
+          <svg aria-hidden="true"><use href="#github"/></svg><span>GitHub</span>
+        </a>
+        <button class="menu" type="button" aria-expanded="false" aria-controls="nav" aria-label="Navigation" data-zh-label="导航" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="landscape" aria-hidden="true">
+        <img src="asset/forge.webp" alt="" width="1942" height="809" fetchpriority="high">
+        <i></i><i></i><i></i>
+      </div>
+      <div class="wrap">
+        <a class="version" href="https://github.com/houseme/utf8-forge/blob/main/CHANGELOG.md">
+          <span>v0.2.5</span><span data-zh="更新日志">Changelog</span><svg aria-hidden="true"><use href="#chevron"/></svg>
+        </a>
+        <h1 id="headline"><span data-zh="混合编码，">One codebase.</span> <span data-zh="统一为 UTF-8。">One encoding.</span></h1>
+        <p data-zh="用 Rust 命令行工具扫描、转换和验证混合编码的源码。默认输出无 BOM 的 UTF-8。">A Rust CLI to scan, convert, and verify mixed-encoding source trees. UTF-8 without BOM by default.</p>
+        <div class="hero-actions">
+          <a class="primary" href="#quick-start"><span data-zh="快速开始">Get Started</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <div class="command install"><code>cargo install utf8-forge</code></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="features" id="features" aria-label="Features" data-zh-label="功能">
+      <div class="wrap">
+        <article>
+          <img src="asset/detect.svg" alt="" width="44" height="44">
+          <h2 data-zh="自动识别编码">Automatic detection</h2>
+          <p data-zh="识别 UTF-8 和 GB18030，以及带 BOM 的 UTF-16 和 UTF-32 文件。">Detect UTF-8 and GB18030, plus UTF-16 and UTF-32 files marked with a BOM.</p>
+        </article>
+        <article>
+          <img src="asset/protect.svg" alt="" width="44" height="44">
+          <h2 data-zh="安全转换">Safe conversion</h2>
+          <p data-zh="先预览变更，再备份原文件。以原子方式写入改动，保留原有换行符。">Preview changes, back up originals, and write files atomically without changing line endings.</p>
+        </article>
+        <article>
+          <img src="asset/terminal.svg" alt="" width="44" height="44">
+          <h2 data-zh="持续集成验证">CI-ready verification</h2>
+          <p data-zh="在 CI 中检查源码是否为无 BOM 的 UTF-8。通过退出码判断结果，用 JSON 报告定位问题文件。">Enforce UTF-8 without BOM in CI. Use exit codes to gate builds and JSON reports to pinpoint files.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap section" id="quick-start" aria-labelledby="quick-title">
+      <div class="section-head">
+        <div>
+          <h2 id="quick-title" data-zh="快速开始">Quick start</h2>
+          <p data-zh="通过 Cargo 安装后，在项目根目录按顺序执行以下命令。示例源码位于 ./src。">Install with Cargo, then run these steps from your project root. This example uses ./src.</p>
+        </div>
+        <div class="command install"><code>cargo install utf8-forge</code></div>
+      </div>
+      <div class="walkthrough">
+        <div class="steps" aria-label="Conversion steps" data-zh-label="转换步骤" hidden>
+          <button type="button" aria-controls="scan"><span>01</span><span data-zh="扫描">Scan</span></button>
+          <button type="button" aria-controls="preview"><span>02</span><span data-zh="试运行">Dry run</span></button>
+          <button type="button" aria-controls="convert"><span>03</span><span data-zh="转换">Convert</span></button>
+          <button type="button" aria-controls="verify"><span>04</span><span data-zh="验证">Verify</span></button>
+        </div>
+        <div class="example" id="scan">
+          <h3 data-zh="查看文件编码">Check each file’s encoding</h3>
+          <p data-zh="查看每个文件的检测结果，并将编码分布保存到 scan.json。">List the detected encodings and save the results to scan.json.</p>
+          <div class="command"><code>utf8-forge scan --root ./src -v --report scan.json</code></div>
+          <pre><samp>[utf8-forge] <b>utf-8-bom</b> ./src/common.h
+[utf8-forge] <b>utf-16le</b> ./src/config.ini
+[utf8-forge] <b>gb18030</b> ./src/legacy.cpp
+[utf8-forge] <em>utf-8</em> ./src/main.cpp
+[utf8-forge] scanned=4  candidates=4</samp></pre>
+        </div>
+        <div class="example" id="preview">
+          <h3 data-zh="预览将要改动的文件">Preview the changes</h3>
+          <p data-zh="先核对试运行结果。示例中有 3 个文件需要转换，此步骤不会修改源码。">Review the dry run before converting. Three files would change. No source files are written.</p>
+          <div class="command"><code>utf8-forge convert --root ./src --dry-run -v</code></div>
+          <pre><samp>[utf8-forge] <b>would_convert</b> ./src/common.h (utf-8-bom → utf-8, 12 → 9 bytes)
+[utf8-forge] <b>would_convert</b> ./src/config.ini (utf-16le → utf-8, 12 → 5 bytes)
+[utf8-forge] <b>would_convert</b> ./src/legacy.cpp (gb18030 → utf-8, 9 → 11 bytes)
+[utf8-forge] unchanged ./src/main.cpp (utf-8)
+[utf8-forge] scanned=4  candidates=4</samp></pre>
+        </div>
+        <div class="example" id="convert">
+          <h3 data-zh="备份原文件并转换">Convert with a backup</h3>
+          <p data-zh="确认预览结果后再运行。备份目录必须放在源码目录之外，示例中使用 ./backup。">Run after reviewing the preview. Keep the backup directory outside the source tree, here in ./backup.</p>
+          <div class="command"><code>utf8-forge convert --root ./src --backup-dir ./backup -v</code></div>
+          <pre><samp>[utf8-forge] <em>converted</em> ./src/common.h (utf-8-bom → utf-8, 12 → 9 bytes)
+[utf8-forge] <em>converted</em> ./src/config.ini (utf-16le → utf-8, 12 → 5 bytes)
+[utf8-forge] <em>converted</em> ./src/legacy.cpp (gb18030 → utf-8, 9 → 11 bytes)
+[utf8-forge] unchanged ./src/main.cpp (utf-8)
+[utf8-forge] scanned=4  candidates=4</samp></pre>
+        </div>
+        <div class="example" id="verify">
+          <h3 data-zh="确认所有文件都通过检查">Verify the result</h3>
+          <p data-zh="4 个文件均为无 BOM 的 UTF-8。若文件未通过检查或无法完整遍历目录，验证命令会返回退出码 3。">All four files now pass. A failed file check or incomplete traversal returns exit code 3.</p>
+          <div class="command"><code>utf8-forge verify --root ./src -v</code></div>
+          <pre><samp>[utf8-forge] <em>passed</em> ./src/common.h
+[utf8-forge] <em>passed</em> ./src/config.ini
+[utf8-forge] <em>passed</em> ./src/legacy.cpp
+[utf8-forge] <em>passed</em> ./src/main.cpp
+[utf8-forge] checked=4  <em>passed=4</em>  failed=0</samp></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap section" id="commands" aria-labelledby="reference">
+      <div class="section-head">
+        <h2 id="reference" data-zh="命令参考">Command reference</h2>
+        <a class="docs" href="https://github.com/houseme/utf8-forge/blob/main/docs/USAGE.md"><span data-zh="完整用法">Full usage guide</span><svg aria-hidden="true"><use href="#out"/></svg></a>
+      </div>
+      <details>
+        <summary><code>scan</code><span data-zh="指定扫描范围并生成编码报告">Inspect selected files and report their encodings</span><svg aria-hidden="true"><use href="#chevron"/></svg></summary>
+        <p data-zh="用 --ext 指定扩展名，覆盖默认列表。可用 .utf8forgeignore 排除生成的代码，或通过 --config 读取 TOML 配置。">Override the default extension list with --ext. Exclude generated code with .utf8forgeignore or load shared settings from a TOML file with --config.</p>
+        <div class="command"><code>utf8-forge scan --root ./src --ext h,cpp --report headers-and-sources.json</code></div>
+      </details>
+      <details>
+        <summary><code>convert</code><span data-zh="转换源码目录或单个远程文件">Transcode a source tree or a remote file</span><svg aria-hidden="true"><use href="#chevron"/></svg></summary>
+        <p data-zh="可输出 UTF-8、带 BOM 的 UTF-8、UTF-16LE、UTF-16BE 或 GB18030。UTF-32 只支持读取。处理单个远程文件时，用 --url 和 --output 代替 --root，不可搭配 --backup-dir。">Choose UTF-8, UTF-8 with BOM, UTF-16LE, UTF-16BE, or GB18030. UTF-32 is read-only. For a remote file, use --url and --output in place of --root and omit --backup-dir.</p>
+        <div class="command"><code>utf8-forge convert --root ./src --target utf-16le --dry-run -v</code></div>
+      </details>
+      <details>
+        <summary><code>verify</code><span data-zh="在 CI 中检查 UTF-8 编码">Check for UTF-8 without BOM in CI</span><svg aria-hidden="true"><use href="#chevron"/></svg></summary>
+        <p data-zh="发现编码不合规、文件超限、无法读取或遍历不完整时，命令返回退出码 3。可将 JSON 报告保存在 CI 构建产物中。">Files in other encodings, oversized or unreadable files, and incomplete traversal fail the check with exit code 3. Save the JSON report as a CI artifact.</p>
+        <div class="command"><code>utf8-forge verify --root ./src --report verify.json</code></div>
+      </details>
+      <details>
+        <summary><code>fix</code><span data-zh="一次遍历，完成转换和验证">Convert and verify in one traversal</span><svg aria-hidden="true"><use href="#chevron"/></svg></summary>
+        <p data-zh="仅支持无 BOM 的 UTF-8 目标。试运行时仍会验证磁盘上的原文件，因此即使预览转换成功，验证也可能返回退出码 3。">Targets UTF-8 without BOM only. A dry run verifies the original files on disk, so it can return exit code 3 even when the conversion preview succeeds.</p>
+        <div class="command"><code>utf8-forge fix --root ./src --dry-run --report preview.json</code></div>
+      </details>
+      <details>
+        <summary><code>diff</code><span data-zh="按相对路径比较两份 JSON 报告">Compare two JSON reports by relative path</span><svg aria-hidden="true"><use href="#chevron"/></svg></summary>
+        <p data-zh="比较两次扫描的结果。加上 --fail-on-change 后，若有记录新增、移除或变更，命令就会返回退出码 1。">Compare two scans. With --fail-on-change, added, removed, or changed records return exit code 1.</p>
+        <div class="command"><code>utf8-forge diff --before before.json --after after.json --fail-on-change</code></div>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="asset/mark.svg" width="30" height="28" alt="">utf8-forge</a>
+      <a href="https://github.com/houseme/utf8-forge/blob/main/LICENSE">Apache-2.0</a>
+      <a href="https://crates.io/crates/utf8-forge">crates.io</a>
+      <a href="https://docs.rs/utf8-forge">docs.rs</a>
+      <a href="https://github.com/houseme/utf8-forge">GitHub</a>
+    </div>
+  </footer>
+  <div class="notice" role="status"></div>
+</body>
+</html>
